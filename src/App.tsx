@@ -9,6 +9,8 @@ import {
   Navigation,
   MainView
 } from './components/Navigation';
+import { LandingPage } from './components/landing/LandingPage';
+import { LoginPage } from './components/LoginPage';
 import { MissionControlView } from './components/MissionControlView';
 import { RuleLibraryView } from './components/RuleLibraryView';
 import { AgentCopilot } from './components/AgentCopilot';
@@ -16,6 +18,16 @@ import { MovableAlertModal } from './components/MovableAlertModal';
 import { SatelliteCommunicationView } from './components/SatelliteCommunicationView';
 import { GroundStationView } from './components/GroundStationView';
 import { snapshotFromMissionState } from './services/comms/healthSnapshot';
+import {
+  AuthUser,
+  getStoredAuthSession,
+  signOutOperator
+} from './services/auth';
+import {
+  AppRoute,
+  VIEW_TO_ROUTE,
+  resolveRouteState
+} from './services/routing';
 
 import {
   HardwareTelemetry,
@@ -48,8 +60,14 @@ import {
 } from './services/aerospaceKnowledgeBase';
 
 export default function App() {
-  // Navigation & View State
-  const [currentView, setCurrentView] = useState<MainView>('cockpit');
+  // Authentication & URL Route State
+  const [authUser, setAuthUser] = useState<AuthUser | null>(() => getStoredAuthSession());
+  const initialRoute = resolveRouteState(
+    typeof window !== 'undefined' ? window.location.pathname : '/',
+    Boolean(authUser)
+  );
+  const [activeRoute, setActiveRoute] = useState<AppRoute>(initialRoute.route);
+  const [currentView, setCurrentView] = useState<MainView>(initialRoute.view);
   const [runtimeRole, setRuntimeRole] = useState<'sender' | 'ground-station'>('sender');
   const [isAgentOpen, setIsAgentOpen] = useState(false);
   const [isAlertModalOpen, setIsAlertModalOpen] = useState(false);
@@ -259,6 +277,77 @@ export default function App() {
       })
       .catch(() => {});
   }, []);
+
+  // Keep browser URL in sync with auth state & active screen
+  useEffect(() => {
+    if (runtimeRole === 'ground-station') return;
+
+    const syncFromLocation = () => {
+      const resolved = resolveRouteState(window.location.pathname, Boolean(authUser));
+      setActiveRoute(resolved.route);
+      setCurrentView(resolved.view);
+      if (resolved.shouldReplace) {
+        window.history.replaceState(null, '', resolved.route);
+      }
+    };
+
+    syncFromLocation();
+    window.addEventListener('popstate', syncFromLocation);
+    return () => window.removeEventListener('popstate', syncFromLocation);
+  }, [authUser, runtimeRole]);
+
+  const handleViewChange = useCallback((view: MainView) => {
+    const nextRoute = VIEW_TO_ROUTE[view];
+    setCurrentView(view);
+    setActiveRoute(nextRoute);
+    if (window.location.pathname !== nextRoute) {
+      window.history.pushState(null, '', nextRoute);
+    }
+  }, []);
+
+  const handleLoginSuccess = useCallback((user: AuthUser) => {
+    setAuthUser(user);
+    setCurrentView('cockpit');
+    setActiveRoute('/dashboard');
+    if (window.location.pathname !== '/dashboard') {
+      window.history.pushState(null, '', '/dashboard');
+    }
+    showToast(`Authenticated as ${user.operatorName} (${user.callsign}). Redirected to Mission Dashboard.`);
+  }, []);
+
+  const handleSignOut = useCallback(() => {
+    signOutOperator();
+    setAuthUser(null);
+    setActiveRoute('/login');
+    setIsAgentOpen(false);
+    setIsAlertModalOpen(false);
+    if (window.location.pathname !== '/login') {
+      window.history.pushState(null, '', '/login');
+    }
+  }, []);
+
+  const navigateToPath = useCallback((route: AppRoute) => {
+    setActiveRoute(route);
+    if (route === '/dashboard') setCurrentView('cockpit');
+    if (route === '/standards') setCurrentView('standards');
+    if (route === '/comms') setCurrentView('comms');
+    if (window.location.pathname !== route) {
+      window.history.pushState(null, '', route);
+    }
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  const handleNavigateMissionControl = useCallback(() => {
+    navigateToPath(authUser ? '/dashboard' : '/login');
+  }, [authUser, navigateToPath]);
+
+  const handleNavigateLogin = useCallback(() => {
+    navigateToPath(authUser ? '/dashboard' : '/login');
+  }, [authUser, navigateToPath]);
+
+  const handleBackHome = useCallback(() => {
+    navigateToPath('/');
+  }, [navigateToPath]);
 
   // User-defined CME Severity Flux State (default 4200 pfu, adjustable via slider from 10 to 25,000 pfu)
   const [cmeSeverityFlux, setCmeSeverityFlux] = useState<number>(4200);
@@ -795,7 +884,7 @@ export default function App() {
 
   if (runtimeRole === 'ground-station') {
     return (
-      <div className="min-h-screen bg-[#030712] bg-starfield text-slate-100 flex flex-col font-sans selection:bg-cyan-500/30 selection:text-cyan-200">
+      <div className="min-h-screen bg-[#030712] bg-starfield bg-grid-subtle text-slate-100 flex flex-col font-sans selection:bg-cyan-500/30 selection:text-cyan-200">
         <header className="sticky top-0 z-40 w-full px-4 lg:px-6 py-2.5 bg-[#030712]/90 backdrop-blur-xl border-b border-cyan-900/30 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="relative w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-500/20 via-blue-600/30 to-indigo-900/40 border border-cyan-400/40 flex items-center justify-center glow-cyan-sm">
@@ -825,17 +914,35 @@ export default function App() {
     );
   }
 
+  if (activeRoute === '/') {
+    return (
+      <LandingPage
+        isAuthenticated={Boolean(authUser)}
+        onNavigateMissionControl={handleNavigateMissionControl}
+        onNavigateLogin={handleNavigateLogin}
+      />
+    );
+  }
+
+  if (!authUser || activeRoute === '/login') {
+    return <LoginPage onLoginSuccess={handleLoginSuccess} onBackHome={handleBackHome} />;
+  }
+
   return (
-    <div className="min-h-screen bg-[#030712] bg-starfield text-slate-100 flex flex-col font-sans selection:bg-cyan-500/30 selection:text-cyan-200">
+    <div className="min-h-screen bg-[#030712] bg-starfield bg-grid-subtle text-slate-100 flex flex-col font-sans selection:bg-cyan-500/30 selection:text-cyan-200">
       
       {/* Top Navigation Bar */}
       <Navigation
         currentView={currentView}
-        onViewChange={setCurrentView}
+        onViewChange={handleViewChange}
         riskBand={rulResult.riskBand}
         estimatedRulHours={rulResult.estimatedRulHours}
         isThreatActive={isThreatActive}
         isAutonomousMode={isAutonomousMode}
+        workflowPhase={workflow.phase}
+        authUser={authUser}
+        onSignOut={handleSignOut}
+        onGoHome={handleBackHome}
         onToggleAutonomous={() => {
           setIsAutonomousMode(!isAutonomousMode);
           showToast(`Autonomous Flight Mode: ${!isAutonomousMode ? 'ACTIVATED' : 'PAUSED (MANUAL)'}`);

@@ -15,6 +15,11 @@
     min-height: 100vh;
   }
 
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(56, 189, 248, 0.28) rgba(15, 23, 42, 0.45);
+  }
+
   /* Monospace for telemetry readouts */
   .font-mono-telemetry {
     font-family: 'JetBrains Mono', monospace;
@@ -23,6 +28,24 @@
 
   .font-display {
     font-family: 'Chakra Petch', sans-serif;
+  }
+
+  .font-orbitron {
+    font-family: 'Orbitron', sans-serif;
+  }
+
+  .font-space {
+    font-family: 'Space Grotesk', 'Inter', system-ui, sans-serif;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
   }
 }
 
@@ -53,10 +76,19 @@
 
 /* Glassmorphism mission panel */
 .glass-panel {
-  background: rgba(10, 17, 34, 0.75);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(40, 75, 130, 0.35);
+  background: rgba(10, 17, 34, 0.72);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(56, 102, 176, 0.28);
+  box-shadow: 0 10px 30px -15px rgba(2, 6, 23, 0.75);
+}
+
+.glass-panel-elevated {
+  background: linear-gradient(160deg, rgba(15, 23, 42, 0.88), rgba(7, 12, 26, 0.92));
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  box-shadow: 0 24px 60px -18px rgba(2, 6, 23, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 .glass-panel-subtle {
@@ -64,6 +96,13 @@
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   border: 1px solid rgba(56, 102, 176, 0.25);
+}
+
+.bg-grid-subtle {
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
+  background-size: 40px 40px;
 }
 
 /* Starfield background pattern */
@@ -97,5 +136,60 @@
 
 .animate-beacon {
   animation: beacon 2.5s ease-in-out infinite;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fade-in 0.2s ease-out forwards;
+}
+
+.aegis-glow-border {
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  box-shadow: 0 0 36px -14px rgba(34, 211, 238, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.aegis-text-glow {
+  text-shadow: 0 0 32px rgba(34, 211, 238, 0.35);
+}
+
+/* Scoped custom rocket cursor (only active on landing page with fine pointer & motion enabled) */
+html.aegis-rocket-cursor-active,
+html.aegis-rocket-cursor-active body,
+html.aegis-rocket-cursor-active a,
+html.aegis-rocket-cursor-active button,
+html.aegis-rocket-cursor-active [role="button"],
+html.aegis-rocket-cursor-active label {
+  cursor: none !important;
+}
+
+html.aegis-rocket-cursor-active input,
+html.aegis-rocket-cursor-active textarea,
+html.aegis-rocket-cursor-active select,
+html.aegis-rocket-cursor-active [contenteditable="true"],
+html.aegis-rocket-cursor-active [contenteditable=""] {
+  cursor: text !important;
+}
+
+@keyframes aegis-ring-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.aegis-ring-spin {
+  animation: aegis-ring-spin 5s linear infinite;
 }
 

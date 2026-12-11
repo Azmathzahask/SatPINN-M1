@@ -32,6 +32,14 @@ import {
   SpaceWeatherRecord
 } from '../types';
 import { PREQUALIFIED_PROFILES, queryAerospaceStandards } from '../services/aerospaceKnowledgeBase';
+import {
+  buildAgentSystemInstruction,
+  buildDeterministicFallbackReply,
+  buildGeminiContents,
+  buildSpaceWeatherSummary,
+  normalizeAgentMarkdown
+} from '../services/agentContext';
+import { MarkdownMessage } from './MarkdownMessage';
 
 interface AgentCopilotProps {
   telemetry: HardwareTelemetry;
@@ -186,18 +194,29 @@ export const AgentCopilot: React.FC<AgentCopilotProps> = ({
       let modelUsed: string | undefined = undefined;
       let isOfflineResponse = false;
 
-      // 1. Try local Express backend route /api/agent/chat with 15s timeout
+      const historyWindow = messages
+        .filter(m => m.sender === 'USER' || m.sender === 'AGENT')
+        .slice(-8)
+        .map(m => ({ sender: m.sender, text: m.text }));
+      const spaceWeatherSummary = buildSpaceWeatherSummary(spaceWeather);
+      const rag = queryAerospaceStandards(userQuery, 3);
+
+      // 1. Try local Express backend route /api/agent/chat with 25s timeout
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 15000);
+        const timeoutId = setTimeout(() => controller.abort(), 25000);
 
         const res = await fetch('/api/agent/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             message: userQuery,
+            history: historyWindow,
             telemetry,
             rulResult,
+            spaceWeather,
+            agentRec,
+            isAutonomousMode,
             apiKey: apiKey.trim(),
             model: selectedModel.trim()
           }),
@@ -207,7 +226,7 @@ export const AgentCopilot: React.FC<AgentCopilotProps> = ({
 
         if (res.ok) {
           const data = await res.json();
-          replyText = data.reply || '';
+          replyText = data.reply ? normalizeAgentMarkdown(data.reply) : '';
           citations = data.citations || [];
           if (data.llmSuccess) {
             modelUsed = data.llmModel || selectedModel;
@@ -242,25 +261,29 @@ export const AgentCopilot: React.FC<AgentCopilotProps> = ({
 
       // 2. Direct Google Gemini REST call from browser if API key is provided and live LLM reply was not yet received
       if (!replyText && apiKey.trim()) {
-        const flightPrompt = `You are the Autonomous Flight Reliability AI Agent for spacecraft "Sat - M1" (550km Sun-Synchronous LEO Orbit).
-Live Telemetry:
-- Core Voltage (Vdd): ${telemetry.vdd.toFixed(2)}V
-- Probe Temp: ${telemetry.probeTempC.toFixed(1)}°C
-- Current: ${telemetry.currentMa.toFixed(1)}mA
-- Active Operating Profile: ${telemetry.activeProfile}
-- Remaining Useful Life (RUL): ${rulResult.estimatedRulHours.toFixed(1)} Hours [${rulResult.riskBand}]
-
-Flight Directive / Inquiry from Operator:
-${userQuery}
-
-Provide a concise, authoritative answer as the satellite's autonomous flight reliability agent. Cite NASA-HDBK-4002A or ECSS standards if applicable.`;
+        const directSystemInstruction = buildAgentSystemInstruction({
+          telemetry,
+          rulResult,
+          spaceWeather: spaceWeatherSummary,
+          comms: {
+            contact: 'LOCAL_BROWSER_DIRECT',
+            gsReachable: false,
+            gsHost: 'localhost',
+            gsPort: 8000,
+            queueLength: 0
+          },
+          isAutonomousMode,
+          agentRec,
+          ragDocuments: rag.documents
+        });
+        const geminiContents = buildGeminiContents(historyWindow, userQuery);
 
         const modelsToTry = Array.from(new Set([
           selectedModel.trim(),
           'gemini-2.5-flash',
-          'gemini-flash-latest',
+          'gemini-3.8-flash',
           'gemini-3-flash-preview',
-          'gemini-2.5-flash-preview-tts'
+          'gemini-2.5-flash-lite'
         ].filter(Boolean)));
 
         for (const model of modelsToTry) {
@@ -274,7 +297,12 @@ Provide a concise, authoritative answer as the satellite's autonomous flight rel
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                  contents: [{ parts: [{ text: flightPrompt }] }]
+                  system_instruction: { parts: [{ text: directSystemInstruction }] },
+                  contents: geminiContents,
+                  generationConfig: {
+                    temperature: 0.55,
+                    maxOutputTokens: 1400
+                  }
                 }),
                 signal: controller.signal
               }
@@ -285,10 +313,13 @@ Provide a concise, authoritative answer as the satellite's autonomous flight rel
               const geminiData = await geminiRes.json();
               const candidateText = geminiData?.candidates?.[0]?.content?.parts?.[0]?.text;
               if (candidateText) {
-                replyText = candidateText.trim();
+                replyText = normalizeAgentMarkdown(candidateText);
                 modelUsed = model;
                 isOfflineResponse = false;
                 lastApiError = undefined;
+                if (citations.length === 0) {
+                  citations = rag.documents.map(d => ({ standardCode: d.standardCode, section: d.section }));
+                }
                 break;
               }
             } else {
@@ -321,11 +352,21 @@ Provide a concise, authoritative answer as the satellite's autonomous flight rel
       // 3. Fallback: Guaranteed deterministic response if live LLM did not respond
       if (!replyText) {
         isOfflineResponse = true;
-        const rag = queryAerospaceStandards(userQuery, 2);
-        const topDoc = rag.documents[0];
-        replyText = topDoc
-          ? `[Deterministic Aerospace Mode] Sat - M1 Telemetry: Vdd = ${telemetry.vdd.toFixed(2)}V, Temp = ${telemetry.probeTempC.toFixed(1)}°C, RUL = ${rulResult.estimatedRulHours.toFixed(1)}h [${rulResult.riskBand}]. Guidance from ${topDoc.standardCode} (${topDoc.section}): "${topDoc.excerpt.slice(0, 220)}...".`
-          : `[Deterministic Aerospace Mode] Sat - M1 Telemetry: Vdd = ${telemetry.vdd.toFixed(2)}V, Temp = ${telemetry.probeTempC.toFixed(1)}°C, RUL = ${rulResult.estimatedRulHours.toFixed(1)}h [${rulResult.riskBand}]. Operating in ${isAutonomousMode ? 'AUTONOMOUS' : 'MANUAL'} flight envelope.`;
+        replyText = buildDeterministicFallbackReply({
+          userMessage: userQuery,
+          telemetry,
+          rulResult,
+          spaceWeather: spaceWeatherSummary,
+          comms: {
+            contact: 'OFFLINE_FALLBACK',
+            gsReachable: false,
+            gsHost: 'localhost',
+            gsPort: 8000,
+            queueLength: 0
+          },
+          isAutonomousMode,
+          ragDocuments: rag.documents
+        });
         citations = rag.documents.map(d => ({ standardCode: d.standardCode, section: d.section }));
       }
 
@@ -386,7 +427,7 @@ Provide a concise, authoritative answer as the satellite's autonomous flight rel
 
       {/* Slide-out Omnipresent Copilot Window */}
       {isOpen && (
-        <div className="fixed bottom-6 right-6 z-50 w-full max-w-md h-[560px] rounded-2xl glass-panel border border-cyan-500/50 flex flex-col shadow-2xl glow-cyan overflow-hidden bg-[#070d1e]/95 backdrop-blur-2xl">
+        <div className="fixed bottom-6 right-6 z-50 w-[calc(100vw-2rem)] sm:w-[460px] h-[580px] rounded-2xl glass-panel border border-cyan-500/50 flex flex-col shadow-2xl glow-cyan overflow-hidden bg-[#070d1e]/95 backdrop-blur-2xl">
           
           {/* Header */}
           <div className="p-3.5 px-4 bg-slate-950/80 border-b border-cyan-900/40 flex items-center justify-between">
@@ -577,7 +618,7 @@ Provide a concise, authoritative answer as the satellite's autonomous flight rel
                       : 'bg-slate-900/90 text-slate-200 border border-slate-800 rounded-bl-none shadow-inner'
                   }`}
                 >
-                  <p className="font-sans text-xs whitespace-pre-line">{msg.text}</p>
+                  <MarkdownMessage content={msg.text} isUser={msg.sender === 'USER'} />
 
                   {/* Diagnostic Notice if API failed and fell back */}
                   {msg.errorNotice && (

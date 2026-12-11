@@ -34,6 +34,13 @@ import {
   queryAerospaceStandards,
   validateSafetyConstraint
 } from './src/services/aerospaceKnowledgeBase';
+import {
+  buildAgentSystemInstruction,
+  buildDeterministicFallbackReply,
+  buildGeminiContents,
+  buildSpaceWeatherSummary,
+  normalizeAgentMarkdown
+} from './src/services/agentContext';
 import { GoogleGenAI } from '@google/genai';
 import { OnboardCommsController } from './src/services/comms/onboardController';
 import { mountSenderCommsRoutes } from './src/services/comms/mountSenderRoutes';
@@ -667,79 +674,56 @@ app.post('/api/agent/set-key', async (req: Request, res: Response) => {
 
 // Full Conversational LLM Flight Agent Endpoint
 app.post('/api/agent/chat', async (req: Request, res: Response) => {
-  const { message, history, telemetry, rulResult, commsState, apiKey: clientApiKey } = req.body;
+  const {
+    message,
+    history,
+    telemetry,
+    rulResult,
+    spaceWeather,
+    agentRec,
+    isAutonomousMode,
+    commsState,
+    apiKey: clientApiKey
+  } = req.body;
   const userMessage = (message || '').trim();
 
   if (!userMessage) {
     return res.status(400).json({ status: 'ERROR', message: 'Message is required' });
   }
 
-  // 1. Ingest live operational state
-  const curVdd = telemetry?.vdd ?? currentHardwareTelemetry.vdd;
-  const curTemp = telemetry?.probeTempC ?? currentHardwareTelemetry.probeTempC;
-  const curCurrent = telemetry?.currentMa ?? currentHardwareTelemetry.currentMa;
-  const curProfile = telemetry?.activeProfile ?? currentHardwareTelemetry.activeProfile;
-  const curRul = rulResult?.estimatedRulHours ?? 1500.0;
-  const curRisk = rulResult?.riskBand ?? 'HEALTHY';
-  const latestFlux = cachedLiveNoaa.length > 0 ? cachedLiveNoaa[cachedLiveNoaa.length - 1].flux : 1.2;
+  // 1. Ingest live operational state (prefer caller snapshot, fallback to server telemetry/NOAA cache)
+  const resolvedTelemetry: Partial<HardwareTelemetry> = {
+    vdd: telemetry?.vdd ?? currentHardwareTelemetry.vdd,
+    probeTempC: telemetry?.probeTempC ?? currentHardwareTelemetry.probeTempC,
+    currentMa: telemetry?.currentMa ?? currentHardwareTelemetry.currentMa,
+    powerMw: telemetry?.powerMw ?? currentHardwareTelemetry.powerMw,
+    activeProfile: telemetry?.activeProfile ?? currentHardwareTelemetry.activeProfile,
+    connectionMode: telemetry?.connectionMode ?? currentHardwareTelemetry.connectionMode
+  };
+
+  const resolvedRul = {
+    estimatedRulHours: rulResult?.estimatedRulHours ?? 1500.0,
+    riskBand: rulResult?.riskBand ?? 'HEALTHY',
+    failureThresholdVth: rulResult?.failureThresholdVth ?? -1.50,
+    predictionStatus: rulResult?.predictionStatus ?? 'CONVERGED',
+    uncertaintyHours: rulResult?.uncertaintyHours ?? 60.0
+  };
+
+  const spaceWeatherSummary = Array.isArray(spaceWeather) && spaceWeather.length > 0
+    ? buildSpaceWeatherSummary(spaceWeather)
+    : buildSpaceWeatherSummary(cachedLiveNoaa, 1.2);
 
   // Comms / Data transfer status
-  const commsContact = commsState?.contact ?? (commsController.contact === 'IN_CONTACT' ? 'IN_CONTACT' : 'OUT_OF_CONTACT');
-  const queueLength = commsState?.queueLength ?? commsController.queue.getAll().length;
-  const gsReachable = commsState?.gsReachable ?? commsController.gsReachable;
-  const gsHost = commsController.gs.host;
-  const gsPort = commsController.gs.port;
+  const commsSummary = {
+    contact: commsState?.contact ?? (commsController.contact === 'IN_CONTACT' ? 'IN_CONTACT' : 'OUT_OF_CONTACT'),
+    queueLength: commsState?.queueLength ?? commsController.queue.getAll().length,
+    gsReachable: Boolean(commsState?.gsReachable ?? commsController.gsReachable),
+    gsHost: commsController.gs.host,
+    gsPort: commsController.gs.port
+  };
 
-  // 2. Retrieve authoritative aerospace RAG standards
-  const ragResults = queryAerospaceStandards(userMessage, 3);
-  const citations = ragResults.documents.map(d => ({
-    standardCode: d.standardCode,
-    section: d.section,
-    text: d.excerpt
-  }));
-
-  // 3. System prompt establishing the flight agent's persona, knowledge, and execution guidelines
-  const systemPrompt = `You are the Autonomous Flight Reliability and Mission Support AI Agent for spacecraft "Sat - M1" (COTS payload compute node in 550km LEO Sun-Synchronous Orbit).
-You are equipped with a Physics-Informed Neural Network (PINN) gate-oxide degradation model, Runge-Kutta 4th-order ODE solver, S-Band Ground Station Downlink Transponder, and authoritative NASA/ESA/ISRO aerospace standards.
-
-CURRENT LIVE SPACECRAFT TELEMETRY:
-- Satellite Node: Sat - M1 (LEO-SSO 550km, inclination 97.6°)
-- Core Voltage (Vdd): ${curVdd} V (Active Profile: ${curProfile})
-- Die/Probe Temperature: ${curTemp} °C (Safety ceiling: 55.0°C)
-- PMIC Current Draw: ${curCurrent} mA
-- Real-Time Proton Flux (>=10 MeV): ${latestFlux} pfu (NOAA SWPC channel)
-- Prognostics Engine RUL: ${curRul} Hours [Risk Level: ${curRisk}]
-- Ground Station Network Comms:
-  * Downlink Status: ${commsContact}
-  * Ground Station Receiver: http://${gsHost}:${gsPort} (${gsReachable ? 'REACHABLE ONLINE' : 'STANDBY / SEARCHING'})
-  * Onboard Queue: ${queueLength} packets awaiting downlink
-  * RF Frequency: S-Band 2200 MHz
-
-FOUR DETERMINISTIC RISK POLICIES:
-- Case 1 (Critical, RUL <= 100h): Immediate Safe Hold Mode B (0.95V, 40% clock duty, -10.1°C relief), isolate nonessential loads, send CRITICAL emergency alert to Ground Station.
-- Case 2 (High Risk, 100-250h): Workload reduction (Profile A: 1.05V, 65% clock), activate thermal management, prioritize health telemetry (0.2 Hz).
-- Case 3 (Warning, 250-500h): Enhanced monitoring, workload optimization, track drift trends.
-- Case 4 (Healthy, > 500h): Nominal operation (1.20V, 100% clock), routine periodic telemetry.
-
-DATA TRANSFER & COMMUNICATIONS RULES:
-- Telemetry transfer operates over same local network / WiFi / Hotspot connection between Spacecraft (port 3000) and Ground Station (port 8000).
-- Packets are prioritized FIFO: CRITICAL > HIGH > ROUTINE.
-- During high-radiation storms or Safe Hold transitions, critical health snapshots and vector audit logs are prioritized for immediate downlink.
-
-RELEVANT AEROSPACE STANDARDS RETRIEVED:
-${citations.map(c => `[${c.standardCode} ${c.section}]: "${c.text}"`).join('\n\n')}
-
-YOUR ROLE:
-Provide clear, authoritative, mission-grade engineering guidance to the flight operator.
-Explain technical details about the satellite's health, degradation mechanisms (gate-oxide hole trapping, TID, Arrhenius annealing), data transfer operations, and actionable recovery recommendations.
-Cite relevant standards (e.g. NASA-HDBK-4002A, ECSS-Q-ST-60-15C, ECSS-E-ST-10-12C) when applicable.
-If the operator asks to execute an action (e.g., simulate CME flare, apply safe mode, reset nominal, downlink telemetry, scan network), specify the action clearly in your response.`;
-
-  const activeApiKey = (clientApiKey || '').trim() || process.env.GEMINI_API_KEY;
-  let replyText = '';
+  // 2. Check for operator action directives in query
   let actionDirective: string | undefined = undefined;
-
-  // Check for operator action requests in query
   const lowerMsg = userMessage.toLowerCase();
   if (lowerMsg.includes('simulate cme') || lowerMsg.includes('spike cme') || lowerMsg.includes('trigger cme') || lowerMsg.includes('solar storm') || lowerMsg.includes('flare')) {
     actionDirective = 'SIMULATE_CME';
@@ -753,23 +737,47 @@ If the operator asks to execute an action (e.g., simulate CME flare, apply safe 
     actionDirective = 'SCAN_NETWORK';
   }
 
-function sanitizeGeminiError(rawErr: any): string {
-  if (!rawErr) return '';
-  const str = typeof rawErr === 'string' ? rawErr : rawErr?.message || String(rawErr);
-  try {
-    const jsonMatch = str.match(/\{[\s\S]*"error"[\s\S]*\}/);
-    if (jsonMatch) {
-      const parsed = JSON.parse(jsonMatch[0]);
-      if (parsed?.error?.message) {
-        return parsed.error.message.replace(/key=[^&\s]+/gi, 'key=[REDACTED]');
+  // 3. Retrieve authoritative aerospace RAG standards
+  const ragResults = queryAerospaceStandards(userMessage, 3);
+  const citations = ragResults.documents.map(d => ({
+    standardCode: d.standardCode,
+    section: d.section,
+    text: d.excerpt
+  }));
+
+  // 4. Build structured system instruction & multi-turn contents
+  const systemInstruction = buildAgentSystemInstruction({
+    telemetry: resolvedTelemetry,
+    rulResult: resolvedRul,
+    spaceWeather: spaceWeatherSummary,
+    comms: commsSummary,
+    isAutonomousMode: typeof isAutonomousMode === 'boolean' ? isAutonomousMode : true,
+    agentRec,
+    ragDocuments: ragResults.documents,
+    actionDirective
+  });
+
+  const geminiContents = buildGeminiContents(history, userMessage);
+  const activeApiKey = (clientApiKey || '').trim() || process.env.GEMINI_API_KEY;
+  let replyText = '';
+
+  function sanitizeGeminiError(rawErr: any): string {
+    if (!rawErr) return '';
+    const str = typeof rawErr === 'string' ? rawErr : rawErr?.message || String(rawErr);
+    try {
+      const jsonMatch = str.match(/\{[\s\S]*"error"[\s\S]*\}/);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]);
+        if (parsed?.error?.message) {
+          return parsed.error.message.replace(/key=[^&\s]+/gi, 'key=[REDACTED]');
+        }
       }
-    }
-  } catch {}
-  return str
-    .replace(/AIza[0-9A-Za-z-_]{35}/g, '[REDACTED_KEY]')
-    .replace(/key=[^&\s]+/gi, 'key=[REDACTED]')
-    .replace(/api[_-]?key/gi, 'key');
-}
+    } catch {}
+    return str
+      .replace(/AIza[0-9A-Za-z-_]{35}/g, '[REDACTED_KEY]')
+      .replace(/key=[^&\s]+/gi, 'key=[REDACTED]')
+      .replace(/api[_-]?key/gi, 'key');
+  }
 
   // Attempt real LLM generation via Gemini SDK
   let llmError: string | undefined = undefined;
@@ -777,22 +785,20 @@ function sanitizeGeminiError(rawErr: any): string {
   let usedModel: string | undefined = undefined;
 
   if (activeApiKey && activeApiKey !== 'MY_GEMINI_API_KEY') {
-    // Verified active models on Google Gemini API v1beta
     const requestedModel = (req.body.model || '').trim();
     const candidateModels = Array.from(new Set([
       requestedModel,
       'gemini-2.5-flash',
-      'gemini-flash-latest',
+      'gemini-3.8-flash',
       'gemini-3-flash-preview',
-      'gemini-2.5-flash-preview-tts'
+      'gemini-2.5-flash-lite'
     ].filter(Boolean)));
 
     for (const model of candidateModels) {
       if (replyText) break;
       try {
         const ai = new GoogleGenAI({ apiKey: activeApiKey });
-        const prompt = `${systemPrompt}\n\nFLIGHT OPERATOR: ${userMessage}\n\nAUTONOMOUS FLIGHT AGENT:`;
-        
+
         // 12-second timeout per model attempt to prevent indefinite hang
         const timeoutPromise = new Promise<never>((_, reject) => {
           setTimeout(() => reject(new Error(`Request timeout for model ${model} after 12s`)), 12000);
@@ -800,12 +806,17 @@ function sanitizeGeminiError(rawErr: any): string {
 
         const generatePromise = ai.models.generateContent({
           model,
-          contents: prompt
+          contents: geminiContents,
+          config: {
+            systemInstruction,
+            temperature: 0.55,
+            maxOutputTokens: 1400
+          }
         });
 
         const response = await Promise.race([generatePromise, timeoutPromise]);
         if (response && response.text) {
-          replyText = response.text.trim();
+          replyText = normalizeAgentMarkdown(response.text);
           llmSuccess = true;
           usedModel = model;
           llmError = undefined;
@@ -821,29 +832,16 @@ function sanitizeGeminiError(rawErr: any): string {
 
   // Deterministic aerospace expert fallback if live LLM did not generate a response
   if (!replyText) {
-    if (actionDirective === 'SIMULATE_CME') {
-      replyText = `Simulating acute Coronal Mass Ejection (CME) solar proton event with peak flux of 4,200 pfu (>=10 MeV). Onboard PINN prognostics engine will evaluate hole trapping rate along gate oxide ($d\\Delta V_{\\text{th}}/dt$). Operating RUL is projected to fall below 100 hours (Case 1: Critical). Autonomous mitigation will schedule PMIC down-regulation to 0.95V per NASA-HDBK-4002A Sec 5.3.2.`;
-    } else if (actionDirective === 'EXECUTE_SAFE_MODE_B') {
-      replyText = `Authorizing Safe Hold Mode B (0.95V DVFS reduction, 40% clock duty). Reducing core supply from 1.20V to 0.95V cuts the oxide electric field $E_{\\text{ox}}$ by 21%, reducing hole trapping cross-section by 95% and lowering die temperature by 10.1°C per NASA-HDBK-4002A Sec 5.3.2 and ECSS-Q-ST-60-15C. RUL will recover to >200 hours.`;
-    } else if (actionDirective === 'RESET_NOMINAL') {
-      replyText = `System reset confirmed. Spacecraft power conditioning unit restored to Nominal operating envelope: Vdd = 1.20V, 100% clock scale, 38.6°C die temperature, and quiet space weather background (1.2 pfu). Remaining Useful Life restored to >1000h (Case 4: Healthy).`;
-    } else if (actionDirective === 'TRIGGER_DOWNLINK') {
-      replyText = `Initiating S-Band Ground Station Downlink (2200 MHz). Telemetry snapshot containing core voltages (Vdd = ${curVdd}V), radiation flux (${latestFlux} pfu), and PINN model weights is being formatted into telemetry packets. Current connection status: ${commsContact} with Ground Station receiver at ${gsHost}:${gsPort}.`;
-    } else if (actionDirective === 'SCAN_NETWORK') {
-      replyText = `Broadcasting UDP discovery beacon across local subnet to locate Computer 2 Ground Station Receiver (Port 8000). Telemetry transfer will automatically establish once receiver acknowledges discovery broadcast.`;
-    } else if (lowerMsg.includes('transfer') || lowerMsg.includes('data') || lowerMsg.includes('ground station') || lowerMsg.includes('network') || lowerMsg.includes('comms')) {
-      replyText = `Sat - M1 communicates with Computer 2 Ground Station via local network transponder over S-Band 2200 MHz (simulated TCP/HTTP). Ground Station is currently ${gsReachable ? 'ONLINE & REACHABLE' : 'SEARCHING / STANDBY'} at ${gsHost}:${gsPort}. All flight packets are prioritized: CRITICAL health alerts jump the queue ahead of routine housekeeping. When in contact, telemetry frames are delivered with SHA-256 integrity verification.`;
-    } else if (lowerMsg.includes('detail') || lowerMsg.includes('spec') || lowerMsg.includes('hardware') || lowerMsg.includes('satellite')) {
-      replyText = `Sat - M1 Spacecraft Specifications:
-- Architecture: 550km LEO Sun-Synchronous Orbit (SSO), inclination 97.6°.
-- Payload Computer: COTS rad-tolerant deep-submicron CMOS processor with PMIC DVFS regulator (0.95V - 1.20V).
-- Prognostics: Physics-Informed Neural Network (PINN) solving gate-oxide charge trapping ODE: $d(\\Delta V_{\\text{th}})/dt = -\\kappa\\Phi(t) - \\gamma(T)\\Delta V_{\\text{th}}$.
-- Safe Envelope: Nominal Vdd = 1.20V, Safe Hold = 0.95V, thermal ceiling 55.0°C.
-- Downlink Transponder: S-Band 2200 MHz, priority queueing, auto-discovery on local LAN/hotspot.`;
-    } else {
-      const topCitation = citations[0];
-      replyText = `Sat - M1 Flight Status: System operating in ${curRisk} status (RUL = ${curRul}h, Vdd = ${curVdd}V, Temp = ${curTemp}°C, Flux = ${latestFlux} pfu). Ground Station downlink is ${commsContact}. ${topCitation ? `Per ${topCitation.standardCode} (${topCitation.section}): "${topCitation.text.slice(0, 200)}..."` : 'All telemetry parameters remain within pre-qualified operating limits.'}`;
-    }
+    replyText = buildDeterministicFallbackReply({
+      userMessage,
+      actionDirective,
+      telemetry: resolvedTelemetry,
+      rulResult: resolvedRul,
+      spaceWeather: spaceWeatherSummary,
+      comms: commsSummary,
+      isAutonomousMode: typeof isAutonomousMode === 'boolean' ? isAutonomousMode : true,
+      ragDocuments: ragResults.documents
+    });
   }
 
   res.json({
@@ -855,11 +853,11 @@ function sanitizeGeminiError(rawErr: any): string {
     llmModel: usedModel,
     llmError,
     telemetrySnapshot: {
-      vdd: curVdd,
-      tempC: curTemp,
-      rulHours: curRul,
-      riskBand: curRisk,
-      flux: latestFlux
+      vdd: resolvedTelemetry.vdd,
+      tempC: resolvedTelemetry.probeTempC,
+      rulHours: resolvedRul.estimatedRulHours,
+      riskBand: resolvedRul.riskBand,
+      flux: spaceWeatherSummary.latestFlux
     }
   });
 });

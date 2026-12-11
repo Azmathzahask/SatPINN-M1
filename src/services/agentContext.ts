@@ -57,6 +57,7 @@ export function normalizeAgentMarkdown(raw: string): string {
 
   let text = raw.replace(/\r\n/g, '\n');
   text = text.replace(/^\s*(?:\*\*|__)?(?:AUTONOMOUS FLIGHT AGENT|AGENT CO-PILOT)(?:\*\*|__)?\s*:?\s*(?:\*\*|__)?\s*\n*/i, '');
+  text = text.replace(/^(#{1,6})\s+(?:#+\s*)+/gm, '$1 ');
   text = text.replace(/\$\$([\s\S]*?)\$\$/g, (_match, expr) => `\n\`${cleanLatexExpression(expr)}\`\n`);
   text = text.replace(/\$([^$\n]+?)\$/g, (_match, expr: string) => {
     const trimmed = expr.trim();

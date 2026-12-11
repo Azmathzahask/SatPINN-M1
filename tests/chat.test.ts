@@ -56,9 +56,11 @@ describe('Chat Endpoint and Autonomous Agent Logic', () => {
 
 describe('Agent Markdown Normalization & Context Builder', () => {
   it('strips echoed agent role prefixes and converts inline LaTeX to readable notation', () => {
-    const raw = `**AUTONOMOUS FLIGHT AGENT:**\n\n* **Core Voltage ($V_{dd}$):** 1.2 V\n* **Proton Flux ($E \\ge 10\\text{ MeV}$):** 0.21 pfu`;
+    const raw = `**AUTONOMOUS FLIGHT AGENT:**\n\n### ### SUBSYSTEM TELEMETRY VITALS\n* **Core Voltage ($V_{dd}$):** 1.2 V\n* **Proton Flux ($E \\ge 10\\text{ MeV}$):** 0.21 pfu`;
     const cleaned = normalizeAgentMarkdown(raw);
     assert.ok(!cleaned.startsWith('**AUTONOMOUS FLIGHT AGENT:**'));
+    assert.ok(cleaned.includes('### SUBSYSTEM TELEMETRY VITALS'));
+    assert.ok(!cleaned.includes('### ###'));
     assert.ok(cleaned.includes('Core Voltage (V_dd):'));
     assert.ok(cleaned.includes('Proton Flux (E ≥ 10 MeV):'));
     assert.ok(!cleaned.includes('$'));

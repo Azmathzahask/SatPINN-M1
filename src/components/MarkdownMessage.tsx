@@ -137,17 +137,17 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({ content, isUse
       continue;
     }
 
-    // Headings (# .. ####)
-    const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    // Headings (# .. ######), stripping any duplicated leading hashes
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
     if (headingMatch) {
       const level = headingMatch[1].length;
-      const headingText = headingMatch[2];
+      const headingText = headingMatch[2].replace(/^#+\s*/, '').trim();
       const headingClasses =
         level === 1
           ? 'text-sm font-bold text-cyan-200 mt-2.5 mb-1 tracking-wide'
           : level === 2
           ? 'text-[13px] font-bold text-cyan-300 mt-2.5 mb-1'
-          : 'text-xs font-semibold text-cyan-300 mt-2 mb-1 uppercase tracking-wider';
+          : 'text-[11px] font-bold text-cyan-300 mt-2.5 mb-1 uppercase tracking-wider pb-0.5 border-b border-cyan-900/40';
       blocks.push(
         <div key={`h-${i}`} className={headingClasses}>
           {renderInlineFormatting(headingText, `h-${i}`)}
@@ -276,7 +276,7 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({ content, isUse
       if (
         !curTrim ||
         curTrim.startsWith('```') ||
-        /^(#{1,4})\s+/.test(curTrim) ||
+        /^(#{1,6})\s+/.test(curTrim) ||
         /^\s*[-*•]\s+/.test(cur) ||
         /^\s*\d+\.\s+/.test(cur) ||
         curTrim.startsWith('>') ||

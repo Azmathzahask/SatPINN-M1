@@ -128,7 +128,7 @@ export const MissionControlPreviewSection: React.FC<MissionControlPreviewSection
           <div className="flex flex-wrap items-center justify-between gap-4 pb-5 mb-6 border-b border-white/10">
             <div className="flex items-center gap-3">
               <span className="font-orbitron text-sm font-bold text-white tracking-wider">
-                AEGIS FLIGHT CONSOLE // SAT-M1
+                AERORAD PINN FLIGHT CONSOLE // SAT-M1
               </span>
               <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-mono border ${active.riskTone}`}>
                 {active.riskBand}

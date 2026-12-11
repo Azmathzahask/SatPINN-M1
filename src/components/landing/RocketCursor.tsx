@@ -8,14 +8,14 @@ interface ExhaustParticle {
   radius: number;
   alpha: number;
   decay: number;
-  isBoost: boolean;
-  tone: 'cyan' | 'fire' | 'ember';
+  tone: 'smoke' | 'spark';
 }
 
-const MAX_EXHAUST_PARTICLES = 34;
-const ROCKET_TIP_OFFSET_X = 14;
+const MAX_EXHAUST_PARTICLES = 26;
+const ROCKET_SIZE = 30;
+const ROCKET_TIP_OFFSET_X = 15;
 const ROCKET_TIP_OFFSET_Y = 2;
-const THRUSTER_TAIL_DISTANCE = 23;
+const FLAME_TAIL_DISTANCE = 32;
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
@@ -40,9 +40,9 @@ function shortestAngleDelta(currentDeg: number, targetDeg: number): number {
 }
 
 /**
- * Independent, reusable futuristic spacecraft custom cursor for the Mission Aegis landing page.
- * Uses requestAnimationFrame + a capped-particle canvas trail and pointer-events: none
- * so it never interferes with clicks, scrolling, forms, or Three.js/Framer Motion interactions.
+ * Independent, reusable rocket custom cursor for the Mission Aegis landing page.
+ * The fire plume is attached directly to the rocket's engine bell and scales dynamically
+ * with velocity and click boosts, accompanied by subtle fading smoke/spark wake particles.
  */
 export const RocketCursor: React.FC = () => {
   const [enabled, setEnabled] = useState(false);
@@ -52,6 +52,7 @@ export const RocketCursor: React.FC = () => {
   const [isOverEditable, setIsOverEditable] = useState(false);
 
   const rocketRef = useRef<HTMLDivElement | null>(null);
+  const flameRef = useRef<SVGGElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const boostTimerRef = useRef<number | null>(null);
 
@@ -64,6 +65,8 @@ export const RocketCursor: React.FC = () => {
     lastSampleY: -100,
     currentAngle: -32,
     targetAngle: -32,
+    flameScale: 0.8,
+    boosting: false,
     initialized: false,
     visible: false,
     overEditable: false,
@@ -119,13 +122,12 @@ export const RocketCursor: React.FC = () => {
     resizeCanvas();
     window.addEventListener('resize', resizeCanvas, { passive: true });
 
-    const spawnParticle = (
+    const spawnWakeParticle = (
       x: number,
       y: number,
       angleDeg: number,
       speedScale: number,
-      isBoost: boolean,
-      tone: ExhaustParticle['tone'] = 'cyan'
+      tone: ExhaustParticle['tone']
     ) => {
       const s = stateRef.current;
       if (s.particles.length >= MAX_EXHAUST_PARTICLES) {
@@ -134,24 +136,19 @@ export const RocketCursor: React.FC = () => {
       const rad = (angleDeg * Math.PI) / 180;
       const backX = -Math.sin(rad);
       const backY = Math.cos(rad);
-      const nozzleX = x + backX * THRUSTER_TAIL_DISTANCE;
-      const nozzleY = y + backY * THRUSTER_TAIL_DISTANCE;
-      const isEmber = tone === 'ember';
-      const jitter = (Math.random() - 0.5) * (isBoost ? 1.5 : isEmber ? 1.15 : 0.65);
+      const tailDist = FLAME_TAIL_DISTANCE * Math.max(0.85, s.flameScale * 0.9);
+      const originX = x + backX * tailDist;
+      const originY = y + backY * tailDist;
+      const isSmoke = tone === 'smoke';
 
       s.particles.push({
-        x: nozzleX + (Math.random() - 0.5) * (isEmber ? 3.2 : 2.4),
-        y: nozzleY + (Math.random() - 0.5) * (isEmber ? 3.2 : 2.4),
-        vx: backX * speedScale * (isEmber ? 0.6 : 1) + jitter,
-        vy: backY * speedScale * (isEmber ? 0.6 : 1) + jitter,
-        radius: isBoost
-          ? 2.8 + Math.random() * 1.4
-          : isEmber
-          ? 1.2 + Math.random() * 1.0
-          : 1.8 + Math.random() * 1.2,
-        alpha: isBoost ? 0.95 : tone === 'fire' ? 0.85 : isEmber ? 0.8 : 0.78,
-        decay: isBoost ? 0.045 : isEmber ? 0.036 : 0.052,
-        isBoost,
+        x: originX + (Math.random() - 0.5) * (isSmoke ? 4.2 : 2.6),
+        y: originY + (Math.random() - 0.5) * (isSmoke ? 4.2 : 2.6),
+        vx: backX * speedScale * (isSmoke ? 0.45 : 0.7) + (Math.random() - 0.5) * 0.55,
+        vy: backY * speedScale * (isSmoke ? 0.45 : 0.7) + (Math.random() - 0.5) * 0.55,
+        radius: isSmoke ? 2.4 + Math.random() * 1.6 : 1.0 + Math.random() * 0.8,
+        alpha: isSmoke ? 0.28 : 0.78,
+        decay: isSmoke ? 0.026 : 0.068,
         tone
       });
     };
@@ -192,18 +189,25 @@ export const RocketCursor: React.FC = () => {
       if (e.pointerType === 'touch') return;
       if (isEditableTarget(e.target)) return;
 
+      stateRef.current.boosting = true;
       setIsBoosting(true);
       if (boostTimerRef.current !== null) {
         window.clearTimeout(boostTimerRef.current);
       }
       boostTimerRef.current = window.setTimeout(() => {
+        stateRef.current.boosting = false;
         setIsBoosting(false);
       }, 220);
 
       const s = stateRef.current;
-      for (let i = 0; i < 6; i++) {
-        const tone: ExhaustParticle['tone'] = i < 2 ? 'fire' : i === 2 ? 'ember' : 'cyan';
-        spawnParticle(s.currentX, s.currentY, s.currentAngle, 1.4 + Math.random() * 1.2, true, tone);
+      for (let i = 0; i < 5; i++) {
+        spawnWakeParticle(
+          s.currentX,
+          s.currentY,
+          s.currentAngle,
+          1.2 + Math.random() * 0.8,
+          i < 3 ? 'spark' : 'smoke'
+        );
       }
     };
 
@@ -218,7 +222,7 @@ export const RocketCursor: React.FC = () => {
     document.addEventListener('mouseleave', onMouseLeave);
 
     let rafId = 0;
-    const renderLoop = () => {
+    const renderLoop = (now: number) => {
       const s = stateRef.current;
 
       if (s.initialized) {
@@ -239,20 +243,28 @@ export const RocketCursor: React.FC = () => {
         // Smooth shortest-path rotation
         s.currentAngle += shortestAngleDelta(s.currentAngle, s.targetAngle) * 0.22;
 
-        // Emit subtle cyan exhaust + warm fire residue only while moving
+        // Scale the attached rocket fire plume smoothly with speed & click boost
         const frameSpeed = Math.hypot(s.targetX - s.currentX, s.targetY - s.currentY);
-        if (s.visible && !s.overEditable && frameSpeed > 1.4) {
-          const speed = Math.min(1.6, 0.45 + frameSpeed * 0.04);
-          spawnParticle(s.currentX, s.currentY, s.currentAngle, speed, false, 'cyan');
-          if (Math.random() < 0.7) {
-            spawnParticle(
-              s.currentX,
-              s.currentY,
-              s.currentAngle,
-              speed * 0.8,
-              false,
-              Math.random() < 0.45 ? 'fire' : 'ember'
-            );
+        const targetFlameScale = s.boosting
+          ? 1.42
+          : frameSpeed > 1.5
+          ? Math.min(1.28, 0.88 + frameSpeed * 0.015)
+          : 0.72;
+        s.flameScale += (targetFlameScale - s.flameScale) * 0.24;
+
+        const flicker = 1 + Math.sin(now * 0.045) * 0.06;
+        if (flameRef.current) {
+          flameRef.current.style.transform = `scaleY(${(s.flameScale * flicker).toFixed(3)}) scaleX(${(0.95 + (s.flameScale - 0.72) * 0.22).toFixed(3)})`;
+        }
+
+        // Emit light smoke & micro-sparks from the tail of the attached flame while moving
+        if (s.visible && !s.overEditable && frameSpeed > 1.6) {
+          const wakeSpeed = Math.min(1.2, 0.4 + frameSpeed * 0.03);
+          if (Math.random() < 0.6) {
+            spawnWakeParticle(s.currentX, s.currentY, s.currentAngle, wakeSpeed, 'smoke');
+          }
+          if (Math.random() < 0.5) {
+            spawnWakeParticle(s.currentX, s.currentY, s.currentAngle, wakeSpeed, 'spark');
           }
         }
 
@@ -261,7 +273,7 @@ export const RocketCursor: React.FC = () => {
         }
       }
 
-      // Update & draw capped exhaust + fire residue particles
+      // Update & draw light smoke / spark wake particles
       if (ctx && canvas) {
         ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
 
@@ -270,30 +282,19 @@ export const RocketCursor: React.FC = () => {
           p.x += p.vx;
           p.y += p.vy;
           p.alpha -= p.decay;
-          p.radius *= p.tone === 'ember' ? 0.985 : 0.968;
+          p.radius *= p.tone === 'smoke' ? 1.028 : 0.95;
 
           if (p.alpha <= 0.02 || p.radius <= 0.2) {
             s.particles.splice(i, 1);
             continue;
           }
 
-          if (p.tone === 'fire' || p.tone === 'ember') {
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, p.radius * 1.9, 0, Math.PI * 2);
-            ctx.fillStyle = `rgba(249, 115, 22, ${(p.alpha * 0.28).toFixed(3)})`;
-            ctx.fill();
-          }
-
           ctx.beginPath();
           ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
           ctx.fillStyle =
-            p.tone === 'fire'
-              ? `rgba(253, 224, 71, ${p.alpha.toFixed(3)})`
-              : p.tone === 'ember'
-              ? `rgba(251, 146, 60, ${p.alpha.toFixed(3)})`
-              : p.isBoost
-              ? `rgba(165, 243, 252, ${p.alpha.toFixed(3)})`
-              : `rgba(56, 224, 248, ${p.alpha.toFixed(3)})`;
+            p.tone === 'spark'
+              ? `rgba(253, 186, 116, ${p.alpha.toFixed(3)})`
+              : `rgba(186, 230, 253, ${p.alpha.toFixed(3)})`;
           ctx.fill();
         }
       }
@@ -319,112 +320,159 @@ export const RocketCursor: React.FC = () => {
 
   return (
     <>
-      {/* Exhaust Particle Trail Canvas */}
+      {/* Subtle Wake Smoke & Spark Residue Canvas */}
       <canvas
         ref={canvasRef}
         aria-hidden="true"
         className="fixed inset-0 pointer-events-none z-[9998]"
       />
 
-      {/* Futuristic Spacecraft Cursor */}
+      {/* Bright Rocket Cursor with Attached Dynamic Thruster Fire */}
       <div
         ref={rocketRef}
         aria-hidden="true"
         style={{
+          width: `${ROCKET_SIZE}px`,
+          height: `${ROCKET_SIZE}px`,
           transformOrigin: `${ROCKET_TIP_OFFSET_X}px ${ROCKET_TIP_OFFSET_Y}px`,
           opacity: visible && !isOverEditable ? 1 : 0
         }}
-        className="fixed top-0 left-0 w-[28px] h-[28px] pointer-events-none z-[9999] transition-opacity duration-150 will-change-transform"
+        className="fixed top-0 left-0 pointer-events-none z-[9999] transition-opacity duration-150 will-change-transform"
       >
         {/* Subtle Holographic Ring when hovering clickable links/buttons */}
         <span
-          className={`absolute -inset-2 rounded-full border border-dashed border-cyan-400/80 shadow-[0_0_16px_rgba(34,211,238,0.55)] transition-all duration-200 ${
+          className={`absolute -inset-2 rounded-full border border-dashed border-cyan-300/85 shadow-[0_0_16px_rgba(34,211,238,0.6)] transition-all duration-200 ${
             isHoveringInteractive ? 'scale-100 opacity-100 aegis-ring-spin' : 'scale-50 opacity-0'
           }`}
         />
 
-        {/* 28px Futuristic Spacecraft SVG (Nose tip precisely at 14, 2) */}
+        {/* 30px Reference-Inspired Rocket SVG with Attached Fire Plume (Tip at 15, 2) */}
         <svg
-          viewBox="0 0 28 28"
+          viewBox="0 0 30 30"
+          overflow="visible"
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
           style={{ transformOrigin: `${ROCKET_TIP_OFFSET_X}px ${ROCKET_TIP_OFFSET_Y}px` }}
-          className={`w-[28px] h-[28px] transition-transform duration-150 ${
+          className={`w-[30px] h-[30px] transition-transform duration-150 ${
             isBoosting
-              ? 'scale-110 drop-shadow-[0_0_16px_rgba(125,211,252,0.95)]'
-              : 'scale-100 drop-shadow-[0_0_12px_rgba(56,189,248,0.75)]'
+              ? 'scale-110 drop-shadow-[0_0_14px_rgba(251,191,36,0.95)]'
+              : 'scale-100 drop-shadow-[0_0_10px_rgba(56,189,248,0.65)]'
           }`}
         >
           <defs>
-            <linearGradient id="aegis-hull" x1="14" y1="2" x2="14" y2="23" gradientUnits="userSpaceOnUse">
+            <linearGradient id="aegis-nose" x1="12" y1="2" x2="18" y2="9" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#ff5a4f" />
+              <stop offset="60%" stopColor="#ef4444" />
+              <stop offset="100%" stopColor="#b91c1c" />
+            </linearGradient>
+            <linearGradient id="aegis-body" x1="10.5" y1="7" x2="19.5" y2="21" gradientUnits="userSpaceOnUse">
               <stop offset="0%" stopColor="#ffffff" />
               <stop offset="50%" stopColor="#e2e8f0" />
               <stop offset="100%" stopColor="#94a3b8" />
             </linearGradient>
-            <linearGradient id="aegis-wing" x1="6" y1="15" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="#cbd5e1" />
-              <stop offset="100%" stopColor="#475569" />
+            <linearGradient id="aegis-fin" x1="5" y1="15" x2="11" y2="23" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#fb7185" />
+              <stop offset="45%" stopColor="#ef4444" />
+              <stop offset="100%" stopColor="#991b1b" />
             </linearGradient>
-            <linearGradient id="aegis-flame" x1="14" y1="22" x2="14" y2="28" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="#fef08a" />
-              <stop offset="35%" stopColor="#38bdf8" />
-              <stop offset="100%" stopColor="#2563eb" stopOpacity="0" />
+            <radialGradient id="aegis-porthole" cx="40%" cy="35%" r="65%">
+              <stop offset="0%" stopColor="#fef9c3" />
+              <stop offset="55%" stopColor="#fb923c" />
+              <stop offset="100%" stopColor="#ea580c" />
+            </radialGradient>
+            <linearGradient id="aegis-fire-outer" x1="15" y1="22.4" x2="15" y2="39" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#fde047" />
+              <stop offset="45%" stopColor="#f97316" />
+              <stop offset="85%" stopColor="#ea580c" stopOpacity="0.65" />
+              <stop offset="100%" stopColor="#ea580c" stopOpacity="0" />
+            </linearGradient>
+            <linearGradient id="aegis-fire-inner" x1="15" y1="22.4" x2="15" y2="34.5" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#ffffff" />
+              <stop offset="35%" stopColor="#fef08a" />
+              <stop offset="100%" stopColor="#facc15" stopOpacity="0" />
             </linearGradient>
           </defs>
 
-          {/* Glowing Thruster Plume with Bright Ignition Core */}
-          <path
-            d={
-              isBoosting
-                ? 'M11.4 22.2L14 28L16.6 22.2H11.4Z'
-                : 'M12.1 22.2L14 26.6L15.9 22.2H12.1Z'
-            }
-            fill="url(#aegis-flame)"
-            className="opacity-100"
-          />
-          <path
-            d={
-              isBoosting
-                ? 'M12.8 22.2L14 25.4L15.2 22.2H12.8Z'
-                : 'M13.1 22.2L14 24.4L14.9 22.2H13.1Z'
-            }
-            fill="#fef9c3"
-          />
+          {/* Attached Dynamic Fire Jet Directly Under Engine Bell */}
+          <g
+            ref={flameRef}
+            style={{ transformOrigin: '15px 22.5px' }}
+          >
+            {/* Outer Orange-Gold Flame Envelope */}
+            <path
+              d="M11.6 22.5C11.4 27.5 12.9 33.4 15 39C17.1 33.4 18.6 27.5 18.4 22.5H11.6Z"
+              fill="url(#aegis-fire-outer)"
+            />
+            {/* Secondary Side Flame Tongues */}
+            <path
+              d="M12.3 22.5L13.1 32.8L15 28.2L16.9 32.8L17.7 22.5H12.3Z"
+              fill="#facc15"
+              opacity="0.75"
+            />
+            {/* White-Hot Inner Thruster Core */}
+            <path
+              d="M13.3 22.5C13.3 26.2 14.1 30.8 15 34.5C15.9 30.8 16.7 26.2 16.7 22.5H13.3Z"
+              fill="url(#aegis-fire-inner)"
+            />
+          </g>
 
-          {/* Swept Delta Stabilizer Wings */}
+          {/* Swept Red Side Fins */}
           <path
-            d="M11 13.5L5.2 20.4L10.8 19.6L11 13.5Z"
-            fill="url(#aegis-wing)"
-            stroke="#67e8f9"
-            strokeOpacity="0.7"
-            strokeWidth="0.65"
+            d="M11.1 14.2C8.4 16.1 6.2 19.1 5.7 22.4L10.9 20.1V14.2Z"
+            fill="url(#aegis-fin)"
+            stroke="#fca5a5"
+            strokeOpacity="0.65"
+            strokeWidth="0.55"
+            strokeLinejoin="round"
           />
           <path
-            d="M17 13.5L22.8 20.4L17.2 19.6L17 13.5Z"
-            fill="url(#aegis-wing)"
-            stroke="#67e8f9"
-            strokeOpacity="0.7"
-            strokeWidth="0.65"
-          />
-
-          {/* Bright Metallic Silver Main Fuselage (Tip at 14, 2) */}
-          <path
-            d="M14 2C16.1 5.8 17.3 10.6 17.3 16.5L16.2 22.2H11.8L10.7 16.5C10.7 10.6 11.9 5.8 14 2Z"
-            fill="url(#aegis-hull)"
-            stroke="#ffffff"
-            strokeWidth="0.8"
+            d="M18.9 14.2C21.6 16.1 23.8 19.1 24.3 22.4L19.1 20.1V14.2Z"
+            fill="url(#aegis-fin)"
+            stroke="#fca5a5"
+            strokeOpacity="0.65"
+            strokeWidth="0.55"
             strokeLinejoin="round"
           />
 
-          {/* Electric Cyan Sensor Canopy & Spine Accent */}
+          {/* Engine Bell Nozzle */}
           <path
-            d="M14 6.2C14.9 7.9 15.3 10.1 15.2 12.2H12.8C12.7 10.1 13.1 7.9 14 6.2Z"
-            fill="#67e8f9"
+            d="M12.6 20.7H17.4L18.1 22.8H11.9L12.6 20.7Z"
+            fill="#334155"
+            stroke="#94a3b8"
+            strokeWidth="0.55"
           />
-          <line x1="14" y1="13.2" x2="14" y2="20.4" stroke="#67e8f9" strokeWidth="1" strokeLinecap="round" />
 
-          {/* Thruster Nozzle Rim */}
-          <rect x="12.1" y="21.4" width="3.8" height="1.2" rx="0.5" fill="#1e293b" stroke="#67e8f9" strokeWidth="0.5" />
+          {/* Glossy Cream-Silver Fuselage */}
+          <path
+            d="M15 2C17.8 5.7 19.2 10.6 19.1 16.2C19.1 18.2 18.4 19.8 17.6 21H12.4C11.6 19.8 10.9 18.2 10.9 16.2C10.8 10.6 12.2 5.7 15 2Z"
+            fill="url(#aegis-body)"
+            stroke="#ffffff"
+            strokeWidth="0.7"
+            strokeLinejoin="round"
+          />
+
+          {/* Red Nose Cone Overlay (Tip precisely at 15, 2) */}
+          <path
+            d="M15 2C16.8 4.4 18 7 18.5 8.8H11.5C12 7 13.2 4.4 15 2Z"
+            fill="url(#aegis-nose)"
+          />
+
+          {/* Subtle Panel Seam & Cyan Specular Highlight */}
+          <line x1="11.5" y1="8.8" x2="18.5" y2="8.8" stroke="#1e293b" strokeWidth="0.75" />
+          <path d="M16.8 9.6C17.4 12.1 17.6 15.1 17.2 17.8" stroke="#67e8f9" strokeWidth="0.85" strokeLinecap="round" opacity="0.75" />
+
+          {/* Glowing Orange Porthole Window */}
+          <circle cx="15" cy="12.9" r="2.3" fill="url(#aegis-porthole)" stroke="#64748b" strokeWidth="0.7" />
+          <circle cx="14.3" cy="12.2" r="0.6" fill="#ffffff" opacity="0.85" />
+
+          {/* Center Front Fin */}
+          <path
+            d="M15 16.6C15.7 18.2 15.8 20.5 15 23.1C14.2 20.5 14.3 18.2 15 16.6Z"
+            fill="#cbd5e1"
+            stroke="#38bdf8"
+            strokeOpacity="0.55"
+            strokeWidth="0.5"
+          />
         </svg>
       </div>
     </>

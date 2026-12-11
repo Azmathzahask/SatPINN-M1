@@ -55,7 +55,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs font-mono text-slate-400">
             <div className="flex items-center gap-2.5">
               <AegisLogo className="w-6 h-6" />
-              <span className="font-orbitron text-slate-200 tracking-wider">MISSION AEGIS</span>
+              <span className="font-orbitron text-slate-200 tracking-wider">AERORAD PINN</span>
               <span className="text-slate-600">&middot;</span>
               <span>Predict. Protect. Prolong.</span>
             </div>

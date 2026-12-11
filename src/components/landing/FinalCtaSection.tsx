@@ -172,7 +172,7 @@ export const FinalCtaSection: React.FC<FinalCtaSectionProps> = ({ onInitiateMiss
         className="relative z-10 max-w-3xl mx-auto text-center space-y-6"
       >
         <p className="font-mono text-xs tracking-[0.28em] uppercase text-cyan-300">
-          MISSION AEGIS &middot; ORBITAL AUTONOMY
+          AERORAD PINN &middot; ORBITAL AUTONOMY
         </p>
 
         <h2 className="font-orbitron text-3xl sm:text-5xl font-extrabold text-white leading-tight aegis-text-glow">

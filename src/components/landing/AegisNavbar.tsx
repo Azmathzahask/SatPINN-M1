@@ -61,7 +61,7 @@ export const AegisNavbar: React.FC<AegisNavbarProps> = ({
             <AegisLogo className="w-9 h-9 transition-transform duration-300 group-hover:scale-105" />
             <div className="leading-none">
               <span className="font-orbitron font-bold text-sm tracking-[0.14em] text-white block">
-                MISSION AEGIS
+                AERORAD PINN
               </span>
               <span className="font-space text-[10px] tracking-[0.2em] text-cyan-300/80 uppercase block mt-0.5">
                 Predict &middot; Protect &middot; Prolong

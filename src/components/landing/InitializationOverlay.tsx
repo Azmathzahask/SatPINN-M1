@@ -7,7 +7,7 @@ interface InitializationOverlayProps {
 }
 
 const BOOT_STEPS = [
-  'INITIALIZING AEGIS ORBITAL KERNEL',
+  'INITIALIZING AERORAD PINN KERNEL',
   'CALIBRATING PINN PHYSICS RESIDUALS',
   'SYNCING NOAA GOES PROTON TELEMETRY',
   'PROTECTIVE SHIELD & TELEMETRY ONLINE'
@@ -91,7 +91,7 @@ export const InitializationOverlay: React.FC<InitializationOverlayProps> = ({ on
 
           <div className="w-full max-w-xs space-y-3 text-center">
             <p className="font-orbitron text-xs tracking-[0.28em] text-cyan-300 uppercase">
-              MISSION AEGIS
+              AERORAD PINN
             </p>
             <div className="h-1 w-full rounded-full bg-slate-900 overflow-hidden border border-slate-800">
               <div

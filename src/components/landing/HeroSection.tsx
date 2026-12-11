@@ -79,7 +79,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({ onLaunchMissionControl
               transition={{ duration: 0.75, delay: 0.1 }}
               className="font-orbitron text-4xl sm:text-6xl lg:text-[4.25rem] font-extrabold tracking-[0.06em] text-white leading-[1.06] aegis-text-glow"
             >
-              MISSION AEGIS
+              AERORAD PINN
             </motion.h1>
 
             <motion.p

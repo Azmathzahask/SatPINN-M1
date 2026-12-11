@@ -74,7 +74,7 @@ export const Navigation: React.FC<NavigationProps> = ({
         <button
           type="button"
           onClick={onGoHome}
-          title="Return to Mission Aegis Overview (/)"
+          title="Return to AERORAD PINN Overview (/)"
           className="flex items-center gap-3 text-left group cursor-pointer"
         >
           <div className="relative w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-500/20 via-blue-600/30 to-indigo-900/40 border border-cyan-400/40 flex items-center justify-center glow-cyan-sm group-hover:border-cyan-300 transition-colors">
@@ -91,7 +91,7 @@ export const Navigation: React.FC<NavigationProps> = ({
               </span>
             </div>
             <p className="text-[10px] text-slate-400 font-mono truncate">
-              Mission Aegis &middot; Autonomous Mitigation
+              AERORAD PINN &middot; Autonomous Mitigation
             </p>
           </div>
         </button>

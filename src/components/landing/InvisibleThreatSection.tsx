@@ -59,7 +59,7 @@ const THREAT_STAGES: ThreatStage[] = [
     metricLabel: 'UNMITIGATED OUTCOME',
     metricValue: 'TIMING COLLAPSE',
     summary:
-      'Unchecked leakage current, logic bit-flips, and timing violations cause sudden flight-computer brownouts—unless Mission Aegis intervenes before the threshold is crossed.',
+      'Unchecked leakage current, logic bit-flips, and timing violations cause sudden flight-computer brownouts—unless AERORAD PINN intervenes before the threshold is crossed.',
     scaleLabel: 'SYSTEM LEVEL · MISSION CRITICAL'
   }
 ];

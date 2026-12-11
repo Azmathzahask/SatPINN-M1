@@ -95,7 +95,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, onBackHome
           <div>
             <div className="flex items-center gap-2">
               <span className="font-orbitron font-bold text-sm sm:text-base tracking-[0.14em] text-white">
-                MISSION AEGIS
+                AERORAD PINN
               </span>
               <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-950/90 text-cyan-300 border border-cyan-700/50 font-mono">
                 SAT-M1

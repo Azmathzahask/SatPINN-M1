@@ -209,7 +209,7 @@ export const ResultsShowcaseSection: React.FC = () => {
               </span>
               <span className="flex items-center gap-2 text-cyan-300">
                 <span className="w-3 h-0.5 bg-cyan-400 inline-block" />
-                Mission Aegis Mitigated (44.1h RUL)
+                AERORAD PINN Mitigated (44.1h RUL)
               </span>
             </div>
           </div>
